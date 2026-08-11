@@ -1,0 +1,70 @@
+# Default configuration for congra-util.
+# Everything the pipeline needs lives here. Override on the command line
+# with --set key=value, for example:
+#   python -m src.eval --config configs/default.yaml --set retrieval.top_k=10
+
+seed: 13
+
+paths:
+  data_dir: data
+  corpus_file: data/corpus.jsonl        # built by src/data.py
+  questions_file: data/questions.jsonl  # built by src/data.py
+  index_dir: data/index
+  runs_dir: runs
+
+data:
+  # Public sources only. src/data.py downloads these and falls back to a
+  # small bundled sample so the pipeline runs offline on day one.
+  sources:
+    - name: sample_maintenance
+      kind: builtin_sample
+    - name: techqa_style_manuals
+      kind: hf_dataset
+      hf_id: squad                      # stand-in general QA source, swap for
+      split: validation[:500]           # a maintenance manual set in week 2
+  chunk_size_tokens: 220
+  chunk_overlap_tokens: 40
+  normalise_short_text: true            # abbreviation expansion, unit + tag masking
+
+retrieval:
+  mode: hybrid                          # one of: bm25 | dense | hybrid
+  top_k: 5
+  candidate_k: 50                       # retrieved before fusion / reranking
+  rrf_k: 60                             # reciprocal rank fusion constant
+  dense_model: sentence-transformers/all-MiniLM-L6-v2
+  use_reranker: false                   # turn on in week 4
+  reranker_model: cross-encoder/ms-marco-MiniLM-L-6-v2
+  filter_by_asset_class: true
+
+generator:
+  model: Qwen/Qwen2.5-1.5B-Instruct     # swap to Qwen2.5-7B-Instruct or microsoft/Phi-3-mini-4k-instruct
+  max_new_tokens: 256
+  temperature: 0.0                      # greedy for the answer itself
+  require_citations: true
+  refusal_string: "I am not confident enough to answer this from the available records."
+
+confidence:
+  # The three signals of the gate. Each can be switched off for ablations.
+  use_retrieval_sufficiency: true
+  use_self_evaluation: true
+  use_semantic_dispersion: true
+  dispersion_samples: 5                 # m sampled generations
+  dispersion_temperature: 0.7
+  fusion: logistic                      # logistic | gbdt | mean
+  calibration_split: 0.3                # fraction of the dev set used to fit the gate
+
+gate:
+  tau_low: 0.35                         # below this: refer to a human expert
+  tau_high: 0.70                        # above this: answer directly
+  # Thresholds can instead be solved for from the operational cost below.
+  solve_thresholds_from_cost: false
+  cost_wrong: 10.0                      # cost of a confidently wrong answer
+  cost_refer: 1.0                       # cost of sending a case to an expert
+  # Cap on the solver: an assistant that refers everything is never wrong and
+  # never useful. No utility would staff a 100% referral rate.
+  max_referral_rate: 0.5
+
+eval:
+  referral_budget: 0.2                  # coverage 0.8 operating point
+  metrics: [answer_f1, citation_precision, citation_recall, acc_at_coverage, aurc, ece, confidently_wrong]
+  bootstrap_samples: 1000
